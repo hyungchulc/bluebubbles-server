@@ -68,6 +68,12 @@ export class PrivateApiChat extends PrivateApiAction {
         return this.sendApiMessage(action, { chatGuid });
     }
 
+    async markMessagePlayed(chatGuid: string, messageGuid: string): Promise<TransactionResult> {
+        const action = "mark-message-played";
+        this.throwForNoMissingFields(action, [chatGuid, messageGuid]);
+        return this.sendApiMessage(action, { chatGuid, messageGuid });
+    }
+
     async markUnread(chatGuid: string) {
         const action = "mark-chat-unread";
         this.throwForNoMissingFields(action, [chatGuid]);

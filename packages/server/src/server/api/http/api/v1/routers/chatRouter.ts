@@ -10,7 +10,7 @@ import { MessageSerializer } from "@server/api/serializers/MessageSerializer";
 import { arrayHasOne } from "@server/utils/CollectionUtils";
 
 import { FileStream, Success } from "../responses/success";
-import { IMessageError, NotFound } from "../responses/errors";
+import { BadRequest, IMessageError, NotFound } from "../responses/errors";
 import { parseWithQuery } from "../utils";
 import { ChatSerializer } from "@server/api/serializers/ChatSerializer";
 
@@ -242,6 +242,17 @@ export class ChatRouter {
         const { guid } = ctx.params;
         await ChatInterface.markRead(guid);
         return new Success(ctx, { message: "Successfully marked chat as read!" }).send();
+    }
+
+    static async markMessagePlayed(ctx: RouterContext, _: Next): Promise<void> {
+        const { guid } = ctx.params;
+        const { messageGuid } = ctx.request.body ?? {};
+        if (!messageGuid || typeof messageGuid !== "string") {
+            throw new BadRequest({ error: "No message GUID provided!" });
+        }
+
+        await ChatInterface.markMessagePlayed(guid, messageGuid);
+        return new Success(ctx, { message: "Successfully marked message as played!" }).send();
     }
 
     static async markUnread(ctx: RouterContext, _: Next): Promise<void> {

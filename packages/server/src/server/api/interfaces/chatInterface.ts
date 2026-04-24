@@ -460,6 +460,11 @@ export class ChatInterface {
         });
     }
 
+    static async markMessagePlayed(chatGuid: string, messageGuid: string): Promise<void> {
+        checkPrivateApiStatus();
+        await Server().privateApi.chat.markMessagePlayed(chatGuid, messageGuid);
+    }
+
     static async markUnread(chatGuid: string): Promise<void> {
         if (isMinVentura) {
             await Server().privateApi.chat.markUnread(chatGuid);

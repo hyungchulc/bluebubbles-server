@@ -325,6 +325,12 @@ export class HttpRoutes {
                     },
                     {
                         method: HttpMethod.POST,
+                        path: ":guid/played",
+                        middleware: [...HttpRoutes.protected, PrivateApiMiddleware],
+                        controller: ChatRouter.markMessagePlayed
+                    },
+                    {
+                        method: HttpMethod.POST,
                         path: ":guid/unread",
                         middleware: [...HttpRoutes.protected, PrivateApiMiddleware],
                         controller: ChatRouter.markUnread
