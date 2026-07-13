@@ -34,7 +34,13 @@ export class TransactionPromise {
 
     error: any;
 
-    constructor(type: TransactionType) {
+    private timeout: ReturnType<typeof setTimeout>;
+
+    private boundSocketIds = new Set<string>();
+
+    private boundProcess: string | null = null;
+
+    constructor(type: TransactionType, timeoutMs = 120000) {
         // Create a promise and save the "callbacks"
         this.promise = new Promise((resolve, reject) => {
             this.resolvePromise = resolve;
@@ -52,16 +58,18 @@ export class TransactionPromise {
 
         // Create a timeout for how long until we "error-out".
         // 2 minute timeout for transactions
-        setTimeout(() => {
+        this.timeout = setTimeout(() => {
             if (this.isResolved) return;
 
             // This will trigger our hook handlers, created in the constructor
             this.reject("Transaction timeout");
-        }, 30000 * 2 * 2);
+        }, timeoutMs);
     }
 
     resolve(value: TransactionId, data?: any) {
+        if (this.isResolved) return;
         this.isResolved = true;
+        clearTimeout(this.timeout);
         const output: TransactionResult = {
             type: this.type,
             identifier: value
@@ -75,11 +83,33 @@ export class TransactionPromise {
     }
 
     reject(reason?: any) {
+        if (this.isResolved) return;
         this.isResolved = true;
+        clearTimeout(this.timeout);
         this.rejectPromise(reason);
     }
 
     isSame(transactionId: string) {
         return this.transactionId === transactionId;
+    }
+
+    bindSocket(socketId: string) {
+        if (socketId) this.boundSocketIds.add(socketId);
+    }
+
+    unbindSocket(socketId: string) {
+        this.boundSocketIds.delete(socketId);
+    }
+
+    isSocketBound(socketId: string) {
+        return this.boundSocketIds.has(socketId);
+    }
+
+    bindProcess(process: string) {
+        this.boundProcess = process || null;
+    }
+
+    acceptsResponse(socketId: string, process: string) {
+        return this.isSocketBound(socketId) && this.boundProcess !== null && this.boundProcess === process;
     }
 }

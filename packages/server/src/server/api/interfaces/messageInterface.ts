@@ -59,7 +59,9 @@ export class MessageInterface {
         selectedMessageGuid = null,
         tempGuid = null,
         partIndex = 0,
-        ddScan = false
+        ddScan = false,
+        payloadData = null,
+        balloonBundleId = null
     }: SendMessageParams): Promise<Message> {
         if (!chatGuid) throw new Error("No chat GUID provided");
 
@@ -107,7 +109,9 @@ export class MessageInterface {
                 effectId,
                 selectedMessageGuid,
                 partIndex,
-                ddScan
+                ddScan,
+                payloadData,
+                balloonBundleId
             });
         } else {
             throw new Error(`Invalid send method: ${method}`);
@@ -229,7 +233,9 @@ export class MessageInterface {
         effectId = null,
         selectedMessageGuid = null,
         partIndex = 0,
-        ddScan = false
+        ddScan = false,
+        payloadData = null,
+        balloonBundleId = null
     }: SendMessagePrivateApiParams) {
         checkPrivateApiStatus();
         const result = await Server().privateApi.message.send(
@@ -240,7 +246,9 @@ export class MessageInterface {
             effectId ?? null,
             selectedMessageGuid ?? null,
             partIndex ?? 0,
-            ddScan ?? false
+            ddScan ?? false,
+            payloadData ?? null,
+            balloonBundleId ?? null
         );
 
         if (!result?.identifier) {
@@ -533,7 +541,9 @@ export class MessageInterface {
         selectedMessageGuid = null,
         partIndex = 0,
         parts = [],
-        ddScan = false
+        ddScan = false,
+        payloadData = null,
+        balloonBundleId = null
     }: SendMultipartTextParams): Promise<Message> {
         checkPrivateApiStatus();
         if (!chatGuid) throw new Error("No chat GUID provided");
@@ -559,7 +569,9 @@ export class MessageInterface {
             effectId ?? null,
             selectedMessageGuid ?? null,
             partIndex ?? 0,
-            ddScan ?? false
+            ddScan ?? false,
+            payloadData ?? null,
+            balloonBundleId ?? null
         );
 
         if (!result?.identifier) {

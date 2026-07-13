@@ -18,7 +18,9 @@ export class PrivateApiMessage extends PrivateApiAction {
         effectId: string = null,
         selectedMessageGuid: string = null,
         partIndex = 0,
-        ddScan = false
+        ddScan = false,
+        payloadData: string = null,
+        balloonBundleId: string = null
     ): Promise<TransactionResult> {
         const action = "send-message";
         this.throwForNoMissingFields(action, [chatGuid, message]);
@@ -31,7 +33,9 @@ export class PrivateApiMessage extends PrivateApiAction {
             attributedBody,
             effectId,
             selectedMessageGuid,
-            partIndex
+            partIndex,
+            payloadData,
+            balloonBundleId
         };
 
         if (isMinCatalina) {
@@ -49,7 +53,9 @@ export class PrivateApiMessage extends PrivateApiAction {
         effectId: string = null,
         selectedMessageGuid: string = null,
         partIndex = 0,
-        ddScan = false
+        ddScan = false,
+        payloadData: string = null,
+        balloonBundleId: string = null
     ): Promise<TransactionResult> {
         const action = "send-multipart";
         this.throwForNoMissingFields(action, [chatGuid, parts]);
@@ -62,7 +68,9 @@ export class PrivateApiMessage extends PrivateApiAction {
             attributedBody,
             effectId,
             selectedMessageGuid,
-            partIndex
+            partIndex,
+            payloadData,
+            balloonBundleId
         };
 
         if (isMinMonterey) {
@@ -159,6 +167,20 @@ export class PrivateApiMessage extends PrivateApiAction {
         this.throwForNoMissingFields(action, [chatGuid, messageGuid]);
         const request = new TransactionPromise(TransactionType.MESSAGE);
         return this.sendApiMessage(action, { chatGuid, messageGuid }, request);
+    }
+
+    async inspectStatus(chatGuid: string, messageGuid: string): Promise<TransactionResult> {
+        const action = "inspect-message-status";
+        this.throwForNoMissingFields(action, [chatGuid, messageGuid]);
+        const request = new TransactionPromise(TransactionType.MESSAGE);
+        const result = await this.sendApiMessage(action, { chatGuid, messageGuid }, request);
+        return {
+            ...result,
+            data: {
+                ...(result.data ?? {}),
+                transactionId: request.transactionId
+            }
+        };
     }
 
     async search(query: string, matchType: string): Promise<TransactionResult> {

@@ -73,8 +73,8 @@ export class Success extends HTTPResponse {
 }
 
 export class FileStream extends HTTPResponse {
-    constructor(ctx: RouterContext, path: string, mimeType = "application/octet-stream") {
-        const src = fs.createReadStream(path);
+    constructor(ctx: RouterContext, source: string | fs.ReadStream, mimeType = "application/octet-stream") {
+        const src = typeof source === "string" ? fs.createReadStream(source) : source;
         ctx.response.set("Content-Type", mimeType as string);
         super(ctx, 200, src, "file");
     }

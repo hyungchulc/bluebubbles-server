@@ -4,9 +4,12 @@ import {
     TransactionType
 } from "@server/managers/transactionManager/transactionPromise";
 import { PrivateApiAction } from ".";
+import { PRIVATE_API_FACETIME_PROCESS } from "../PrivateApiClientRouting";
 
 export class PrivateApiFaceTime extends PrivateApiAction {
     tag = "PrivateApiFaceTime";
+
+    protected targetProcess = PRIVATE_API_FACETIME_PROCESS;
 
     async answerCall(uuid: string): Promise<TransactionResult> {
         const action = "answer-call";

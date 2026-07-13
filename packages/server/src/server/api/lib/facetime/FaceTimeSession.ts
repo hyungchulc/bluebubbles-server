@@ -6,6 +6,7 @@ import { waitMs } from "@server/helpers/utils";
 import { v4 } from "uuid";
 import { ScheduledService } from "../../../lib/ScheduledService";
 import { Loggable } from "../../../lib/logging/Loggable";
+import { createHash } from "crypto";
 
 export enum FaceTimeSessionStatus {
     UNKNOWN = 0,
@@ -196,7 +197,9 @@ export class FaceTimeSession extends Loggable {
 
         // Emit URL to listeners
         this.emit("link", this.url);
-        this.log.info(`New FaceTime Link Generated: ${this.url}`);
+        const linkUrl = new URL(this.url);
+        const urlHash = createHash("sha256").update(this.url, "utf8").digest("hex").slice(0, 16);
+        this.log.info(`New FaceTime Link Generated origin=${linkUrl.origin} urlHash=${urlHash}`);
         return this.url;
     }
 

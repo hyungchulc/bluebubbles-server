@@ -12,6 +12,34 @@ import { ValidateInput } from "./index";
 import { BadRequest } from "../responses/errors";
 
 export class MessageValidator {
+    static maxExactIdentifierChars = 512;
+
+    static maxEncodedRichPayloadChars = 2097152;
+
+    static maxDecodedRichPayloadBytes = 1572864;
+
+    private static validateRichPayload(payloadData: unknown) {
+        if (payloadData === undefined || payloadData === null || payloadData === "") return;
+        if (typeof payloadData !== "string") throw new BadRequest({ error: "Rich payload must be a Base64 string" });
+        if (payloadData.length > MessageValidator.maxEncodedRichPayloadChars) {
+            throw new BadRequest({ error: "Rich payload exceeds decoded size limit" });
+        }
+
+        const firstPadding = payloadData.indexOf("=");
+        const paddingIsValid =
+            firstPadding < 0 ||
+            (firstPadding >= payloadData.length - 2 && /^=+$/.test(payloadData.slice(firstPadding)));
+        if (/[^A-Za-z0-9+/=]/.test(payloadData) || !paddingIsValid || payloadData.length % 4 === 1) {
+            throw new BadRequest({ error: "Rich payload must be valid Base64" });
+        }
+
+        const padding = payloadData.endsWith("==") ? 2 : payloadData.endsWith("=") ? 1 : 0;
+        const decodedBytes = Math.floor((payloadData.length * 3) / 4) - padding;
+        if (decodedBytes > MessageValidator.maxDecodedRichPayloadBytes) {
+            throw new BadRequest({ error: "Rich payload exceeds decoded size limit" });
+        }
+    }
+
     static countParamRules = {
         chatGuid: "string",
         after: "numeric|min:0",
@@ -75,14 +103,16 @@ export class MessageValidator {
         subject: "string",
         selectedMessageGuid: "string",
         partIndex: "numeric|min:0",
-        ddScan: "boolean"
+        ddScan: "boolean",
+        payloadData: "string",
+        balloonBundleId: "string"
     };
 
     static async validateText(ctx: RouterContext, next: Next) {
-        const { tempGuid, method, effectId, subject, selectedMessageGuid, message, ddScan } = ValidateInput(
-            ctx.request.body,
-            MessageValidator.sendTextRules
-        );
+        const {
+            tempGuid, method, effectId, subject, selectedMessageGuid, message, ddScan, payloadData
+        } = ValidateInput(ctx.request.body, MessageValidator.sendTextRules);
+        MessageValidator.validateRichPayload(payloadData);
         let saniMethod = method;
 
         // Default the method to AppleScript
@@ -205,6 +235,24 @@ export class MessageValidator {
         await next();
     }
 
+    static exactStatusParamRules = {
+        guid: `required|string|max:${MessageValidator.maxExactIdentifierChars}`
+    };
+
+    static exactStatusQueryRules = {
+        chatGuid: `required|string|max:${MessageValidator.maxExactIdentifierChars}`
+    };
+
+    static async validateExactStatus(ctx: RouterContext, next: Next) {
+        ValidateInput(ctx.params, MessageValidator.exactStatusParamRules);
+        ValidateInput(ctx.request.query, MessageValidator.exactStatusQueryRules);
+        const queryKeys = Object.keys(ctx.request.query ?? {});
+        if (queryKeys.some(key => key !== "chatGuid" && key !== "guid")) {
+            throw new BadRequest({ error: "Status lookup accepts only one chat GUID and the protected credential" });
+        }
+        await next();
+    }
+
     static multipartRules = {
         chatGuid: "required|string",
         tempGuid: "string",
@@ -213,14 +261,17 @@ export class MessageValidator {
         selectedMessageGuid: "string",
         partIndex: "numeric|min:0",
         parts: "required|array",
-        ddScan: "boolean"
+        ddScan: "boolean",
+        payloadData: "string",
+        balloonBundleId: "string"
     };
 
     static async validateMultipart(ctx: RouterContext, next: Next) {
-        const { parts, tempGuid } = ValidateInput(
+        const { parts, tempGuid, payloadData } = ValidateInput(
             ctx.request.body,
             MessageValidator.multipartRules
         );
+        MessageValidator.validateRichPayload(payloadData);
 
         // Validate the parts. We have a few rules for this:
         // 1. Each part must be a dictionary

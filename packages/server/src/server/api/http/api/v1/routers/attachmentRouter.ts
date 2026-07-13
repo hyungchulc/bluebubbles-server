@@ -9,7 +9,13 @@ import { convertAudio, convertImage } from "@server/databases/imessage/helpers/u
 import { isEmpty, isTruthyBool } from "@server/helpers/utils";
 import { AttachmentInterface } from "@server/api/interfaces/attachmentInterface";
 import { FileStream, Success } from "../responses/success";
-import { BadRequest, NotFound, ServerError } from "../responses/errors";
+import {
+    BadRequest,
+    NotFound,
+    PayloadTooLarge,
+    ServerError,
+    UnsupportedMediaType
+} from "../responses/errors";
 import { AttachmentSerializer } from "@server/api/serializers/AttachmentSerializer";
 
 export class AttachmentRouter {
@@ -84,7 +90,9 @@ export class AttachmentRouter {
 
                     const qualities = ["good", "better", "best"];
                     if (!qualities.includes(quality as string)) {
-                        throw new BadRequest({ error: `Invalid quality specified! Must be one of: ${qualities.join(', ')}` });
+                        throw new BadRequest({
+                            error: `Invalid quality specified! Must be one of: ${qualities.join(', ')}`
+                        });
                     }
 
                     opts.quality = quality as "good" | "better" | "best";
@@ -190,6 +198,76 @@ export class AttachmentRouter {
 
         // Return the last folder
         return new Success(ctx, { data: { path: `${uuid}/${filename}` } }).send();
+    }
+
+    static async recover(ctx: RouterContext, _: Next) {
+        const { guid } = ctx.params;
+        const { messageGuid, chatGuid } = ctx.request.query as { messageGuid: string; chatGuid: string };
+        const message = await Server().iMessageRepo.getMessage(messageGuid, true, true);
+        const belongsToChat = message?.chats?.some(chat => chat.guid === chatGuid) ?? false;
+        const attachment = message?.attachments?.find(item => item.guid === guid);
+        if (!message || !belongsToChat || !attachment) {
+            throw new NotFound({ error: "Exact attachment association was not found" });
+        }
+
+        const initialMimeType = AttachmentInterface.normalizeRecoveryMimeType(attachment.getMimeType());
+        if (!initialMimeType || !AttachmentInterface.recoveryMimeTypes.has(initialMimeType)) {
+            throw new UnsupportedMediaType({ error: "Attachment MIME type is not allowed for scoped recovery" });
+        }
+        if (attachment.totalBytes > AttachmentInterface.recoveryMaxBytes) {
+            throw new PayloadTooLarge({ error: "Attachment exceeds scoped recovery byte limit" });
+        }
+
+        let recoveredAttachment = attachment;
+        try {
+            AttachmentInterface.getRecoveryPath(recoveredAttachment);
+        } catch (ex) {
+            if (!(ex instanceof Error) || ex.message !== "ATTACHMENT_FILE_MISSING") {
+                throw new NotFound({ error: "Exact attachment association was not found" });
+            }
+            try {
+                recoveredAttachment = await AttachmentInterface.forceDownload(attachment);
+                AttachmentInterface.getRecoveryPath(recoveredAttachment);
+            } catch {
+                throw new NotFound({ error: "Exact attachment association was not found" });
+            }
+        }
+
+        const mimeType = AttachmentInterface.normalizeRecoveryMimeType(recoveredAttachment.getMimeType());
+        if (!mimeType || !AttachmentInterface.recoveryMimeTypes.has(mimeType)) {
+            throw new UnsupportedMediaType({ error: "Attachment MIME type is not allowed for scoped recovery" });
+        }
+
+        let staged;
+        try {
+            staged = await AttachmentInterface.stageRecoveryFile(recoveredAttachment);
+        } catch (error) {
+            const errorCode = error instanceof Error ? error.message : "";
+            if (errorCode === AttachmentInterface.recoverySizeLimitError) {
+                throw new PayloadTooLarge({ error: "Attachment exceeds scoped recovery byte limit" });
+            }
+            if (errorCode === AttachmentInterface.recoveryChangedError) {
+                throw new ServerError({ error: "Attachment changed during scoped recovery" });
+            }
+            if (
+                errorCode === AttachmentInterface.recoveryFileMissingError ||
+                errorCode === AttachmentInterface.recoveryPathUnsafeError
+            ) {
+                throw new NotFound({ error: "Exact attachment association was not found" });
+            }
+            throw error;
+        }
+
+        ctx.response.set("Content-Length", String(staged.size));
+        ctx.response.set("X-Aria-Content-SHA256", staged.checksum);
+        ctx.res.once("close", staged.cleanup);
+        ctx.res.once("error", staged.cleanup);
+        try {
+            return new FileStream(ctx, staged.stream, mimeType).send();
+        } catch (error) {
+            staged.cleanup();
+            throw error;
+        }
     }
 
     static async forceDownload(ctx: RouterContext, _: Next) {

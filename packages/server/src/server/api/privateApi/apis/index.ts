@@ -2,11 +2,14 @@ import { isEmpty } from "@server/helpers/utils";
 import type { PrivateApiService } from "../PrivateApiService";
 import type { TransactionPromise, TransactionResult } from "@server/managers/transactionManager/transactionPromise";
 import { Loggable } from "@server/lib/logging/Loggable";
+import { PRIVATE_API_MESSAGES_PROCESS } from "../PrivateApiClientRouting";
 
 export class PrivateApiAction extends Loggable {
     tag = "PrivateApiAction";
 
     api: PrivateApiService;
+
+    protected targetProcess = PRIVATE_API_MESSAGES_PROCESS;
 
     constructor(api: PrivateApiService) {
         super();
@@ -34,6 +37,6 @@ export class PrivateApiAction extends Loggable {
         transaction?: TransactionPromise
     ): Promise<TransactionResult> {
         this.throwForBadStatus();
-        return await this.api.writeData(action, data, transaction);
+        return await this.api.writeData(action, data, transaction, this.targetProcess);
     }
 }

@@ -6,7 +6,7 @@ import { TransactionPromise, TransactionResult } from "@server/managers/transact
 import { TransactionManager } from "@server/managers/transactionManager";
 
 import { MAX_PORT, MIN_PORT } from "./Constants";
-import { PrivateApiEventHandler } from "./eventHandlers";
+import { PrivateApiEventHandler, dispatchPrivateApiEvent } from "./eventHandlers";
 import { PrivateApiTypingEventHandler } from "./eventHandlers/PrivateApiTypingEventHandler";
 import { PrivateApiMessage } from "./apis/PrivateApiMessage";
 import { PrivateApiChat } from "./apis/PrivateApiChat";
@@ -24,6 +24,15 @@ import { PrivateApiFindMyEventHandler } from "./eventHandlers/PrivateApiFindMyEv
 import { Socket } from "../types";
 import { v4 } from "uuid";
 import { Loggable } from "../../lib/logging/Loggable";
+import { assertPrivateApiFrameWithinLimit, sanitizePrivateApiError } from "@server/api/security/G002Security";
+import {
+    PRIVATE_API_AUTH_ACTION,
+    PrivateApiFrameDecoder,
+    constantTimeSecretEqual,
+    generatePrivateApiHandshakeSecret
+} from "@server/api/security/PrivateApiSocketSecurity";
+import { PRIVATE_API_MESSAGES_PROCESS, selectPrivateApiClient } from "./PrivateApiClientRouting";
+import { rejectPrivateApiTransactionFromFrame } from "./PrivateApiPartialMutationError";
 
 // We only want to allow one write at a time
 const writeLock = new Sema(1);
@@ -46,6 +55,12 @@ export class PrivateApiService extends Loggable {
     mode: PrivateApiMode;
 
     modeType: PrivateApiModeConstructor;
+
+    private handshakeSecrets = new Map<string, string>();
+
+    private frameDecoders = new WeakMap<net.Socket, PrivateApiFrameDecoder>();
+
+    private authenticatedProcesses = new WeakMap<net.Socket, string>();
 
     static get port(): number {
         return clamp(MIN_PORT + os.userInfo().uid - 501, MIN_PORT, MAX_PORT);
@@ -101,6 +116,8 @@ export class PrivateApiService extends Loggable {
     }
 
     async start(): Promise<void> {
+        this.handshakeSecrets = new Map<string, string>();
+
         // Configure & start the listener
         this.log.debug("Starting Private API Helper Services...");
         await this.configureServer();
@@ -115,6 +132,13 @@ export class PrivateApiService extends Loggable {
         });
 
         await this.startPerMode();
+    }
+
+    issueHandshakeSecret(process: string): string {
+        if (!process) throw new Error("Private API Helper process is unavailable");
+        const secret = generatePrivateApiHandshakeSecret();
+        this.handshakeSecrets.set(process, secret);
+        return secret;
     }
 
     async startPerMode(): Promise<void> {
@@ -147,6 +171,11 @@ export class PrivateApiService extends Loggable {
     }
 
     registerClient(process: string, socket: Socket) {
+        if (this.authenticatedProcesses.get(socket) !== process) {
+            this.log.warn("Rejected Private API process registration mismatch");
+            socket.destroy();
+            return;
+        }
         this.activeClients[process] = socket;
         this.emit("client-registered", { process, socket });
     }
@@ -180,8 +209,7 @@ export class PrivateApiService extends Loggable {
                 socket.setDefaultEncoding("utf8");
                 socket.id = socketId;
 
-                this.addClient(socket);
-                this.log.info(`Private API Helper connected (UUID: ${socketId})!`);
+                this.frameDecoders.set(socket, new PrivateApiFrameDecoder());
                 this.setupListeners(socket);
 
                 socket.on("close", hadError => {
@@ -217,7 +245,7 @@ export class PrivateApiService extends Loggable {
         });
     }
 
-    async onEvent(eventRaw: string, socket: net.Socket): Promise<void> {
+    async onEvent(eventRaw: string, socket: Socket): Promise<void> {
         if (eventRaw == null) {
             this.log.info(`Received null data from BlueBubblesHelper!`);
             return;
@@ -233,14 +261,15 @@ export class PrivateApiService extends Loggable {
                 continue;
             }
 
-            // this.log.info(`Received data from BlueBubblesHelper: ${event}`, "debug");
             let data;
 
             // Handle in a timeout so that we handle each event asyncronously
             try {
                 data = JSON.parse(event);
             } catch (e) {
-                this.log.info(`Failed to decode BlueBubblesHelper data! ${event}, ${e}`);
+                const errorMessage = sanitizePrivateApiError(e instanceof Error ? e.message : e);
+                const eventBytes = Buffer.byteLength(event, "utf8");
+                this.log.info(`Failed to decode BlueBubblesHelper data bytes=${eventBytes} ${errorMessage}`);
                 return;
             }
 
@@ -252,34 +281,101 @@ export class PrivateApiService extends Loggable {
             if (data.transactionId) {
                 try {
                     // Resolve the promise from the transaction manager
-                    const idx = this.transactionManager.findIndex(data.transactionId);
-                    if (idx >= 0) {
+                    const transaction = this.transactionManager.find(data.transactionId);
+                    if (transaction) {
+                        const authenticatedProcess = this.authenticatedProcesses.get(socket);
+                        if (!authenticatedProcess || !transaction.acceptsResponse(socket.id, authenticatedProcess)) {
+                            this.log.warn("Rejected Private API transaction response from unexpected client");
+                            return;
+                        }
                         if (isNotEmpty(data?.error ?? "")) {
-                            this.transactionManager.promises[idx].reject(data.error);
+                            const errorMessage = sanitizePrivateApiError(data.error);
+                            rejectPrivateApiTransactionFromFrame(transaction, {
+                                ...data,
+                                error: errorMessage
+                            });
                         } else {
                             const result = this.readTransactionData(data);
-                            this.transactionManager.promises[idx].resolve(data.identifier, result);
+                            transaction.resolve(data.identifier, result);
                         }
                     }
                 } catch (ex: any) {
-                    this.log.info(`Failed to handle transaction! Error: ${ex?.message ?? String(ex)}`);
+                    this.log.info(`Failed to handle transaction! Error: ${sanitizePrivateApiError(ex?.message ?? ex)}`);
                 }
             } else if (data.event) {
-                for (const eventHandler of this.eventHandlers) {
-                    try {
-                        if (eventHandler.types.includes(data.event)) {
-                            await eventHandler.handle(data, socket);
-                        }
-                    } catch (ex: any) {
-                        this.log.info(`Failed to handle event, '${data.event}'! Error: ${ex?.message ?? String(ex)}`);
+                try {
+                    const authenticatedProcess = this.authenticatedProcesses.get(socket);
+                    const dispatchResult = await dispatchPrivateApiEvent(
+                        this.eventHandlers,
+                        data,
+                        socket,
+                        authenticatedProcess
+                    );
+                    if (dispatchResult === "rejected") {
+                        const eventName = sanitizePrivateApiError(data.event, 128);
+                        this.log.warn(`Rejected Private API event '${eventName}' from unexpected client`);
                     }
+                } catch (ex: any) {
+                    const eventName = sanitizePrivateApiError(data.event, 128);
+                    const errorMessage = sanitizePrivateApiError(ex?.message ?? ex);
+                    this.log.info(`Failed to handle event, '${eventName}'! Error: ${errorMessage}`);
                 }
             }
         }
     }
 
     setupListeners(socket: net.Socket) {
-        socket.on("data", (event: string) => this.onEvent(event, socket));
+        socket.on("data", event => {
+            void this.onSocketData(socket as Socket, event);
+        });
+    }
+
+    private authenticateClient(socket: Socket, frame: string): boolean {
+        let data: NodeJS.Dict<any>;
+        try {
+            data = JSON.parse(frame);
+        } catch {
+            return false;
+        }
+
+        const process = typeof data?.process === "string" ? data.process : "";
+        const expectedSecret = this.handshakeSecrets.get(process);
+        if (data?.action !== PRIVATE_API_AUTH_ACTION || !expectedSecret) return false;
+        if (!constantTimeSecretEqual(expectedSecret, data?.secret)) return false;
+        this.authenticatedProcesses.set(socket, process);
+        return true;
+    }
+
+    private async onSocketData(socket: Socket, chunk: Buffer | string): Promise<void> {
+        const decoder = this.frameDecoders.get(socket);
+        if (!decoder) {
+            socket.destroy();
+            return;
+        }
+
+        let frames: string[];
+        try {
+            frames = decoder.push(chunk);
+        } catch {
+            this.log.warn("Rejected oversized Private API socket frame");
+            socket.destroy();
+            return;
+        }
+
+        for (const frame of frames) {
+            if (!this.clients.includes(socket)) {
+                if (!this.authenticateClient(socket, frame)) {
+                    this.log.warn("Rejected unauthenticated Private API socket client");
+                    socket.destroy();
+                    return;
+                }
+                this.addClient(socket);
+                this.log.info("Authenticated Private API Helper connected");
+                continue;
+            }
+
+            await this.onEvent(frame, socket);
+        }
     }
 
     private readTransactionData(response: NodeJS.Dict<any>) {
@@ -303,38 +399,36 @@ export class PrivateApiService extends Loggable {
     async writeData(
         action: string,
         data: NodeJS.Dict<any>,
-        transaction?: TransactionPromise
+        transaction?: TransactionPromise,
+        targetProcess = PRIVATE_API_MESSAGES_PROCESS
     ): Promise<TransactionResult> {
         const msg = "Failed to send request to Private API!";
         await writeLock.acquire();
 
         try {
-            // If we have a transaction, add it to the manager
+            const request: NodeJS.Dict<any> = { action, data };
+            if (transaction) request.transactionId = transaction.transactionId;
+            const frame = `${JSON.stringify(request)}\n`;
+            assertPrivateApiFrameWithinLimit(frame);
+
             if (transaction) {
+                transaction.bindProcess(targetProcess);
                 this.transactionManager.add(transaction);
             }
-
-            await new Promise<void>((resolve, reject) => {
-                const d: NodeJS.Dict<any> = { action, data };
-
-                // If we have a transaction, set the transaction ID for the request
-                if (transaction) {
-                    d.transactionId = transaction.transactionId;
-                }
-
-                // For each ocket client, write data
-                this.writeToClients(`${JSON.stringify(d)}\n`).then(success => {
-                    if (success) return resolve();
-                    reject();
-                });
-            });
+            const success = await this.writeToClients(frame, targetProcess, transaction);
+            if (!success) throw new Error("Private API socket write failed");
 
             // If we have a transaction, wait until the transaction is fulfilled to return
             if (transaction) {
                 return transaction.promise;
             }
         } catch (ex: any) {
-            this.log.debug(`${msg} ${ex?.message ?? ex}`);
+            const errorMessage = sanitizePrivateApiError(ex?.message ?? ex);
+            this.log.debug(`${msg} ${errorMessage}`);
+            if (transaction && !transaction.isResolved) {
+                transaction.reject(errorMessage);
+                return transaction.promise;
+            }
         } finally {
             // Release the lock after a short delay.
             // This gives the other side a chance to process the data.
@@ -344,26 +438,31 @@ export class PrivateApiService extends Loggable {
         return null;
     }
 
-    private async writeToClients(data: string): Promise<boolean> {
-        let success = false;
-        for (const client of this.clients) {
-            try {
-                await this.writeToClient(client, data);
-                success = true;
-            } catch {
-                // Do nothing
-            }
-        }
+    private async writeToClients(
+        data: string,
+        targetProcess: string,
+        transaction?: TransactionPromise
+    ): Promise<boolean> {
+        assertPrivateApiFrameWithinLimit(data);
+        const client = selectPrivateApiClient(this.activeClients, targetProcess);
+        if (!client) return false;
 
-        // We are successful if at least one helper gets the message
-        return success;
+        try {
+            if (transaction) transaction.bindSocket(client.id);
+            await this.writeToClient(client, data);
+            return true;
+        } catch {
+            if (transaction) transaction.unbindSocket(client.id);
+            return false;
+        }
     }
 
     private async writeToClient(client: net.Socket, data: string): Promise<void> {
+        assertPrivateApiFrameWithinLimit(data);
         return new Promise((resolve, reject) => {
             client.write(data, (err: Error) => {
                 if (err) {
-                    this.log.info(`Socket write error: ${err?.message ?? String(err)}`);
+                    this.log.info(`Socket write error: ${sanitizePrivateApiError(err?.message ?? err)}`);
                     reject(err);
                 } else {
                     resolve();
@@ -406,6 +505,9 @@ export class PrivateApiService extends Loggable {
         }
 
         await this.mode?.stop();
+        this.handshakeSecrets = new Map<string, string>();
+        this.frameDecoders = new WeakMap<net.Socket, PrivateApiFrameDecoder>();
+        this.authenticatedProcesses = new WeakMap<net.Socket, string>();
         this.log.info(`Private API Helper Stopped...`);
     }
 }

@@ -460,6 +460,15 @@ export class ChatInterface {
         });
     }
 
+    static async markMessageRead(chatGuid: string, messageGuid: string): Promise<void> {
+        checkPrivateApiStatus();
+        await Server().privateApi.chat.markMessageRead(chatGuid, messageGuid);
+        await Server().emitMessage(CHAT_READ_STATUS_CHANGED, {
+            chatGuid,
+            read: true
+        });
+    }
+
     static async markMessagePlayed(chatGuid: string, messageGuid: string): Promise<void> {
         checkPrivateApiStatus();
         await Server().privateApi.chat.markMessagePlayed(chatGuid, messageGuid);

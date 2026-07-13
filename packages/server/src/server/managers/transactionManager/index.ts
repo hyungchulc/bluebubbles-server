@@ -1,31 +1,19 @@
 import { TransactionPromise } from "./transactionPromise";
 
 export class TransactionManager {
-    promises: TransactionPromise[] = [];
+    private promises = new Map<string, TransactionPromise>();
 
     add(promise: TransactionPromise) {
-        this.promises.push(promise);
+        const { transactionId } = promise;
+        this.promises.set(transactionId, promise);
+        promise.promise.then(
+            () => this.promises.delete(transactionId),
+            () => this.promises.delete(transactionId)
+        );
     }
 
-    findIndex(transactionId: string, includeResolved = false): number {
-        for (let i = 0; i < this.promises.length; i += 1) {
-            if (!includeResolved && this.promises[i].isResolved) continue;
-            if (this.promises[i].isSame(transactionId)) {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    find(transactionId: string, includeResolved = false): TransactionPromise {
-        for (let i = 0; i < this.promises.length; i += 1) {
-            if (!includeResolved && this.promises[i].isResolved) continue;
-            if (this.promises[i].isSame(transactionId)) {
-                return this.promises[i];
-            }
-        }
-
-        return null;
+    find(transactionId: string): TransactionPromise {
+        const promise = this.promises.get(transactionId);
+        return promise && !promise.isResolved ? promise : null;
     }
 }

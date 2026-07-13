@@ -13,6 +13,8 @@ export type SendMessageParams = {
     tempGuid?: string;
     partIndex?: number;
     ddScan?: boolean;
+    payloadData?: string | null;
+    balloonBundleId?: string | null;
 };
 
 export type SendMessagePrivateApiParams = {
@@ -24,6 +26,8 @@ export type SendMessagePrivateApiParams = {
     selectedMessageGuid?: string;
     partIndex?: number;
     ddScan?: boolean;
+    payloadData?: string | null;
+    balloonBundleId?: string | null;
 };
 
 export type SendAttachmentPrivateApiParams = {
@@ -83,6 +87,8 @@ export type SendMultipartTextParams = {
     partIndex?: number;
     parts: Record<string, any>[];
     ddScan?: boolean;
+    payloadData?: string | null;
+    balloonBundleId?: string | null;
 };
 
 export class Socket extends net.Socket {

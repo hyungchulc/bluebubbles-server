@@ -7,6 +7,7 @@
         "packages/*"
     ],
     "scripts": {
+        "test": "npm --workspace @bluebubbles/server test",
         "start": "concurrently \"cd ./packages/ui && npm run start\" \"cd ./packages/server && npm run start\"",
         "build-ui": "cd ./packages/ui && npm run build && mkdir -p ../server/dist/static && rm -rf ../server/dist/static && cp -R ./build/** ../server/dist/ && cd ../../",
         "build-server": "cd ./packages/server && npm run dist && cd ../../",
@@ -22,8 +23,18 @@
     },
     "homepage": "https://www.bluebubbles.app",
     "devEngines": {
-        "node": "20.11.x",
-        "npm": ">=10.x",
+        "runtime": {
+            "name": "node",
+            "version": "20.11.x",
+            "onFail": "warn"
+        },
+        "packageManager": {
+            "name": "npm",
+            "version": ">=10.x",
+            "onFail": "warn"
+        }
+    },
+    "devRequirements": {
         "python": ">=3.10.x"
     },
     "devDependencies": {

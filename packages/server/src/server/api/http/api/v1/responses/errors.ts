@@ -72,6 +72,34 @@ export class NotFound extends HTTPError {
     }
 }
 
+export class PayloadTooLarge extends HTTPError {
+    constructor(response?: ResponseParams) {
+        super({
+            status: 413,
+            message: response?.message ?? "The requested payload is too large",
+            error: {
+                type: ErrorTypes.VALIDATION_ERROR,
+                message: response?.error ?? ResponseMessages.PAYLOAD_TOO_LARGE
+            },
+            data: response?.data
+        });
+    }
+}
+
+export class UnsupportedMediaType extends HTTPError {
+    constructor(response?: ResponseParams) {
+        super({
+            status: 415,
+            message: response?.message ?? "The requested media type is not supported",
+            error: {
+                type: ErrorTypes.VALIDATION_ERROR,
+                message: response?.error ?? ResponseMessages.UNSUPPORTED_MEDIA_TYPE
+            },
+            data: response?.data
+        });
+    }
+}
+
 export class ServerError extends HTTPError {
     constructor(response?: ResponseParams) {
         super({

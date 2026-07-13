@@ -8,6 +8,7 @@ import { HandleSerializer } from "@server/api/serializers/HandleSerializer";
 import { FaceTimeSessionManager } from "@server/api/lib/facetime/FacetimeSessionManager";
 import { FaceTimeSession, FaceTimeSessionStatus, callStatusMap } from "@server/api/lib/facetime/FaceTimeSession";
 import { Loggable } from "@server/lib/logging/Loggable";
+import { PRIVATE_API_FACETIME_PROCESS } from "../PrivateApiClientRouting";
 
 type FaceTimeStatusData = {
     uuid: string;
@@ -28,6 +29,8 @@ export class PrivateApiFaceTimeStatusHandler extends Loggable implements Private
     tag = "PrivateApiFaceTimeStatusHandler";
 
     types: string[] = ["ft-call-status-changed"];
+
+    readonly allowedProcesses = [PRIVATE_API_FACETIME_PROCESS] as const;
 
     async handle(data: EventData, _: net.Socket) {
         const ft_calling = Server().repo.getConfig("facetime_calling") as boolean;

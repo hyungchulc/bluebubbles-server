@@ -4,9 +4,73 @@ import { getBlurHash, isEmpty, isNotEmpty, resultAwaiter } from "@server/helpers
 import { FileSystem } from "@server/fileSystem";
 import { Attachment } from "@server/databases/imessage/entity/Attachment";
 import { Server } from "@server";
+import {
+    ATTACHMENT_CHANGED,
+    ATTACHMENT_FILE_MISSING,
+    ATTACHMENT_PATH_UNSAFE,
+    ATTACHMENT_SIZE_LIMIT,
+    resolveSafeRecoveryPath,
+    stageRecoveryFile as createStagedRecoveryFile,
+    StagedRecoveryFile
+} from "@server/api/security/G002Security";
 
 export class AttachmentInterface {
     static livePhotoExts = ["png", "jpeg", "jpg", "heic", "tiff"];
+
+    static recoveryMaxBytes = 20 * 1024 * 1024;
+
+    static recoverySizeLimitError = ATTACHMENT_SIZE_LIMIT;
+
+    static recoveryChangedError = ATTACHMENT_CHANGED;
+
+    static recoveryFileMissingError = ATTACHMENT_FILE_MISSING;
+
+    static recoveryPathUnsafeError = ATTACHMENT_PATH_UNSAFE;
+
+    static recoveryMimeTypes = new Set([
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/heic",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/x-m4a",
+        "audio/wav",
+        "audio/aac",
+        "video/mp4",
+        "video/quicktime",
+        "text/plain",
+        "application/pdf"
+    ]);
+
+    static normalizeRecoveryMimeType(value: string): string | null {
+        if (typeof value !== "string") return null;
+        const normalized = value.split(";", 1)[0].trim().toLowerCase();
+        const aliases: Record<string, string> = {
+            "image/jpg": "image/jpeg",
+            "audio/m4a": "audio/x-m4a",
+            "audio/x-wav": "audio/wav"
+        };
+        return aliases[normalized] ?? normalized;
+    }
+
+    static getRecoveryPath(attachment: Attachment): string {
+        const unresolvedPath = FileSystem.getRealPath(attachment?.filePath);
+        if (isEmpty(unresolvedPath)) throw new Error(ATTACHMENT_FILE_MISSING);
+        return resolveSafeRecoveryPath(FileSystem.iMessageAttachmentsDir, unresolvedPath);
+    }
+
+    static async stageRecoveryFile(attachment: Attachment, stagingRoot?: string): Promise<StagedRecoveryFile> {
+        const unresolvedPath = FileSystem.getRealPath(attachment?.filePath);
+        if (isEmpty(unresolvedPath)) throw new Error(ATTACHMENT_FILE_MISSING);
+        return createStagedRecoveryFile(
+            FileSystem.iMessageAttachmentsDir,
+            unresolvedPath,
+            AttachmentInterface.recoveryMaxBytes,
+            stagingRoot
+        );
+    }
 
     static async getBlurhash({
         filePath,

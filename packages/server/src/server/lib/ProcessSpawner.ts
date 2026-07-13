@@ -1,6 +1,5 @@
-import { ChildProcess, SpawnOptionsWithoutStdio, spawn } from "child_process";
+import { ChildProcess, SpawnOptions, SpawnOptionsWithoutStdio, spawn } from "child_process";
 import { Loggable } from "./logging/Loggable";
-
 
 export type ProcessSpawnerConstructorArgs = {
     command: string;
@@ -15,6 +14,7 @@ export type ProcessSpawnerConstructorArgs = {
     storeOutput?: boolean;
     waitForExit?: boolean;
     errorOnStderr?: boolean;
+    inheritedInput?: Buffer | null;
 };
 
 export type ProcessSpawnerError = {
@@ -28,7 +28,6 @@ type ProcessSpawnerOutput = {
     type: "stdout" | "stderr";
     data: string;
 };
-
 
 export class ProcessSpawner extends Loggable {
     tag = "ProcessSpawner";
@@ -50,8 +49,10 @@ export class ProcessSpawner extends Loggable {
     storeOutput: boolean;
 
     waitForExit: boolean;
-    
+
     errorOnStderr: boolean;
+
+    inheritedInput: Buffer | null;
 
     onOutput: ((data: any) => void) | null;
 
@@ -79,11 +80,19 @@ export class ProcessSpawner extends Loggable {
     }
 
     get stdout() {
-        return this._output.filter(x => x.type === "stdout").map(x => x.data).join("").trim();
+        return this._output
+            .filter(x => x.type === "stdout")
+            .map(x => x.data)
+            .join("")
+            .trim();
     }
 
     get stderr() {
-        return this._output.filter(x => x.type === "stderr").map(x => x.data).join("").trim();
+        return this._output
+            .filter(x => x.type === "stderr")
+            .map(x => x.data)
+            .join("")
+            .trim();
     }
 
     constructor({
@@ -98,10 +107,11 @@ export class ProcessSpawner extends Loggable {
         restartOnNonZeroExitCondition = null,
         storeOutput = true,
         waitForExit = true,
-        errorOnStderr = false
+        errorOnStderr = false,
+        inheritedInput = null
     }: ProcessSpawnerConstructorArgs) {
         super();
-        
+
         this.command = command;
         if (this.command.includes(" ")) {
             this.command = `"${this.command}"`;
@@ -117,6 +127,7 @@ export class ProcessSpawner extends Loggable {
         this.storeOutput = storeOutput;
         this.waitForExit = waitForExit;
         this.errorOnStderr = errorOnStderr;
+        this.inheritedInput = inheritedInput;
 
         if (logTag) {
             this.tag = logTag;
@@ -129,8 +140,14 @@ export class ProcessSpawner extends Loggable {
 
     async execute(): Promise<ProcessSpawner> {
         return new Promise((resolve: (spawner: ProcessSpawner) => void, reject: (err: ProcessSpawnerError) => void) => {
+            const inheritedInput = this.inheritedInput;
             try {
-                this.process = spawn(this.command, this.quoteArgs(this.args), { ...this.options, shell: true });
+                const spawnOptions: SpawnOptions = { ...this.options, shell: true };
+                if (inheritedInput) {
+                    spawnOptions.stdio = ["pipe", "pipe", "pipe", "pipe"];
+                }
+
+                this.process = spawn(this.command, this.quoteArgs(this.args), spawnOptions);
                 this.process.stdout.on("data", chunk => this.handleOutput(chunk, "stdout"));
                 this.process.stderr.on("data", chunk => {
                     this.handleOutput(chunk, "stderr");
@@ -144,7 +161,7 @@ export class ProcessSpawner extends Loggable {
                         });
                     }
                 });
-                this.process.on("exit", (code) => {
+                this.process.on("exit", code => {
                     let msg = `Process was force quit`;
                     let wasForceQuit = true;
                     if (code != null) {
@@ -169,10 +186,46 @@ export class ProcessSpawner extends Loggable {
                     }
                 });
 
+                if (inheritedInput) {
+                    const inheritedPipe = this.process.stdio[3] as NodeJS.WritableStream | null;
+                    if (!inheritedPipe || typeof inheritedPipe.end !== "function") {
+                        inheritedInput.fill(0);
+                        this.inheritedInput = null;
+                        this.process.kill();
+                        reject({
+                            message: "Unable to open inherited input pipe",
+                            output: this.output,
+                            process: this.process,
+                            wasForceQuit: false
+                        });
+                        return;
+                    }
+
+                    inheritedPipe.once("error", () => {
+                        inheritedInput.fill(0);
+                        this.inheritedInput = null;
+                        this.process.kill();
+                        reject({
+                            message: "Unable to write inherited input pipe",
+                            output: this.output,
+                            process: this.process,
+                            wasForceQuit: false
+                        });
+                    });
+                    inheritedPipe.end(inheritedInput, () => {
+                        inheritedInput.fill(0);
+                        this.inheritedInput = null;
+                    });
+                }
+
                 if (!this.waitForExit) {
                     resolve(this);
                 }
             } catch (ex: any) {
+                if (inheritedInput) {
+                    inheritedInput.fill(0);
+                    this.inheritedInput = null;
+                }
                 reject({
                     message: ex?.message ?? String(ex),
                     output: this.output,
@@ -196,7 +249,7 @@ export class ProcessSpawner extends Loggable {
         if (this.storeOutput) {
             this._output.push({ type, data: chunkStr });
         }
-        
+
         if (this.onOutput) {
             this.onOutput(chunkStr);
         }
@@ -234,7 +287,7 @@ export class ProcessSpawner extends Loggable {
         command: string,
         args: string[] = [],
         options: SpawnOptionsWithoutStdio = {},
-        tag = 'CommandExecutor',
+        tag = "CommandExecutor",
         verbose = false
     ): Promise<string> {
         const spawner = new ProcessSpawner({

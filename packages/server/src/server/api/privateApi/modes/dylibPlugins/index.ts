@@ -5,6 +5,10 @@ import { FileSystem } from "@server/fileSystem";
 import { hideApp } from "@server/api/apple/scripts";
 import { Loggable } from "@server/lib/logging/Loggable";
 import { ProcessSpawner } from "@server/lib/ProcessSpawner";
+import { PRIVATE_API_AUTH_FD_ENV } from "@server/api/security/PrivateApiSocketSecurity";
+import { attachScopedClientRegistration } from "./ScopedClientRegistration";
+
+const PRIVATE_API_AUTH_FD = 3;
 
 export abstract class DylibPlugin extends Loggable {
     tag = "DylibPlugin";
@@ -23,6 +27,8 @@ export abstract class DylibPlugin extends Loggable {
 
     dylibLastErrorTime = 0;
 
+    private detachClientRegistration: (() => void) | null = null;
+
     abstract get isEnabled(): boolean;
 
     abstract get dylibPath(): string;
@@ -30,6 +36,12 @@ export abstract class DylibPlugin extends Loggable {
     constructor(name: string) {
         super();
         this.name = name;
+    }
+
+    private detachClientRegistrationListener() {
+        if (!this.detachClientRegistration) return;
+        this.detachClientRegistration();
+        this.detachClientRegistration = null;
     }
 
     async stopParentProcess(): Promise<void> {
@@ -92,6 +104,8 @@ export abstract class DylibPlugin extends Loggable {
 
         while (this.dylibFailureCounter < 5) {
             try {
+                this.detachClientRegistrationListener();
+
                 // Stop the running Messages app
                 await this.stopParentProcess();
                 await waitMs(1000);
@@ -103,6 +117,7 @@ export abstract class DylibPlugin extends Loggable {
                     return;
                 }
 
+                const handshakeSecret = Server().privateApi.issueHandshakeSecret(this.bundleIdentifier);
                 const spawner = new ProcessSpawner({
                     command: this.parentProcessPath,
                     args: [],
@@ -111,12 +126,20 @@ export abstract class DylibPlugin extends Loggable {
                     storeOutput: false,
                     waitForExit: true,
                     restartOnNonZeroExit: false,
+                    inheritedInput: Buffer.from(handshakeSecret, "ascii"),
                     options: {
                         env: {
-                            DYLD_INSERT_LIBRARIES: this.dylibPath
+                            DYLD_INSERT_LIBRARIES: this.dylibPath,
+                            [PRIVATE_API_AUTH_FD_ENV]: String(PRIVATE_API_AUTH_FD)
                         }
-                    },
-                })
+                    }
+                });
+
+                this.detachClientRegistration = attachScopedClientRegistration(
+                    Server().privateApi,
+                    this.bundleIdentifier,
+                    () => onSuccessfulStart?.()
+                );
 
                 const promise = spawner.execute();
 
@@ -125,12 +148,11 @@ export abstract class DylibPlugin extends Loggable {
                     this.hideApp();
                 }, 5000);
 
-                Server().privateApi.on("client-registered", info => {
-                    if (info?.process !== this.bundleIdentifier) return;
-                    onSuccessfulStart();
-                });
-
-                await promise;
+                try {
+                    await promise;
+                } finally {
+                    this.detachClientRegistrationListener();
+                }
 
                 // If it gets here, the dylib exited on its own (code: 0)
                 this.log.debug(`DYLIB exited on its own. Restarting...`);
@@ -175,6 +197,7 @@ export abstract class DylibPlugin extends Loggable {
 
     async stop() {
         this.isStopping = true;
+        this.detachClientRegistrationListener();
         await this.stopParentProcess();
         this.isStopping = false;
     }

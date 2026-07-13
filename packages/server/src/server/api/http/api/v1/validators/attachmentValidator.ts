@@ -5,6 +5,8 @@ import { ValidateInput } from "./index";
 import { BadRequest } from "../responses/errors";
 
 export class AttachmentValidator {
+    static maxExactIdentifierChars = 512;
+
     static findParamRules = {
         guid: "required|string"
     };
@@ -24,6 +26,25 @@ export class AttachmentValidator {
 
     static async validateDownload(ctx: RouterContext, next: Next) {
         ValidateInput(ctx?.request?.query, AttachmentValidator.downloadRules);
+        await next();
+    }
+
+    static recoveryParamRules = {
+        guid: `required|string|max:${AttachmentValidator.maxExactIdentifierChars}`
+    };
+
+    static recoveryQueryRules = {
+        messageGuid: `required|string|max:${AttachmentValidator.maxExactIdentifierChars}`,
+        chatGuid: `required|string|max:${AttachmentValidator.maxExactIdentifierChars}`
+    };
+
+    static async validateRecovery(ctx: RouterContext, next: Next) {
+        ValidateInput(ctx.params, AttachmentValidator.recoveryParamRules);
+        ValidateInput(ctx.request.query, AttachmentValidator.recoveryQueryRules);
+        const queryKeys = Object.keys(ctx.request.query ?? {});
+        if (queryKeys.length !== 2 || !queryKeys.includes("messageGuid") || !queryKeys.includes("chatGuid")) {
+            throw new BadRequest({ error: "Attachment recovery accepts exact chat and message GUIDs only" });
+        }
         await next();
     }
 

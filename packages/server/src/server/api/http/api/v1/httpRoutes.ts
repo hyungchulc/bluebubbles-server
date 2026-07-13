@@ -257,6 +257,14 @@ export class HttpRoutes {
                     },
                     {
                         method: HttpMethod.GET,
+                        path: ":guid/recover",
+                        middleware: [...HttpRoutes.protected, PrivateApiMiddleware],
+                        validators: [AttachmentValidator.validateRecovery],
+                        controller: AttachmentRouter.recover,
+                        responseTimeoutMs: 60 * 60 * 1000
+                    },
+                    {
+                        method: HttpMethod.GET,
                         path: ":guid/blurhash",
                         validators: [AttachmentValidator.validateDownload],
                         controller: AttachmentRouter.blurhash
@@ -505,6 +513,13 @@ export class HttpRoutes {
                         method: HttpMethod.DELETE,
                         path: "schedule/:id",
                         controller: ScheduledMessageRouter.deleteById
+                    },
+                    {
+                        method: HttpMethod.GET,
+                        path: ":guid/status",
+                        middleware: [...HttpRoutes.protected, PrivateApiMiddleware],
+                        validators: [MessageValidator.validateExactStatus],
+                        controller: MessageRouter.status
                     },
                     {
                         method: HttpMethod.GET,

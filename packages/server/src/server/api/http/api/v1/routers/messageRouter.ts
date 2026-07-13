@@ -17,6 +17,14 @@ import { parseWithQuery } from "../utils";
 import { isMinVentura } from "@server/env";
 
 export class MessageRouter {
+    private static nullableBoolean(value: unknown): boolean | null {
+        return typeof value === "boolean" ? value : null;
+    }
+
+    private static nullableTimestamp(value: unknown): number | null {
+        return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+    }
+
     static async sentCount(ctx: RouterContext, _: Next) {
         const { after, before, chatGuid, minRowId, maxRowId } = ctx.request.query;
         const beforeDate = isNotEmpty(before) ? new Date(Number.parseInt(before as string, 10)) : null;
@@ -108,6 +116,44 @@ export class MessageRouter {
                     parsePayloadData: withPayloadData
                 }
             })
+        }).send();
+    }
+
+    static async status(ctx: RouterContext, _: Next) {
+        const { guid } = ctx.params;
+        const chatGuid = ctx.request.query.chatGuid as string;
+        const message = await Server().iMessageRepo.getMessage(guid, true, true);
+        const belongsToChat = message?.chats?.some(chat => chat.guid === chatGuid) ?? false;
+        if (!message || !belongsToChat) throw new NotFound({ error: "Exact message association was not found" });
+
+        const result = await Server().privateApi.message.inspectStatus(chatGuid, guid);
+        const raw = result?.data ?? {};
+        if (raw.chatGuid !== chatGuid || raw.messageGuid !== guid) {
+            throw new IMessageError({ error: "Private API returned a mismatched message association" });
+        }
+
+        const attachmentCount =
+            typeof raw.attachmentCount === "number" &&
+            Number.isInteger(raw.attachmentCount) &&
+            raw.attachmentCount >= 0
+                ? raw.attachmentCount
+                : null;
+        return new Success(ctx, {
+            data: {
+                transactionId: typeof raw.transactionId === "string" ? raw.transactionId : null,
+                chatGuid,
+                messageGuid: guid,
+                fromMe: MessageRouter.nullableBoolean(raw.fromMe),
+                delivered: MessageRouter.nullableBoolean(raw.delivered),
+                read: MessageRouter.nullableBoolean(raw.read),
+                played: MessageRouter.nullableBoolean(raw.played),
+                audio: MessageRouter.nullableBoolean(raw.audio),
+                attachmentCount,
+                timeDeliveredMs: MessageRouter.nullableTimestamp(raw.timeDeliveredMs),
+                timeReadMs: MessageRouter.nullableTimestamp(raw.timeReadMs),
+                timePlayedMs: MessageRouter.nullableTimestamp(raw.timePlayedMs),
+                errorPresent: MessageRouter.nullableBoolean(raw.errorPresent)
+            }
         }).send();
     }
 
@@ -237,7 +283,8 @@ export class MessageRouter {
     static async sendText(ctx: RouterContext, _: Next) {
         let {
             tempGuid, message, attributedBody, method, chatGuid,
-            effectId, subject, selectedMessageGuid, partIndex, ddScan
+            effectId, subject, selectedMessageGuid, partIndex, ddScan,
+            payloadData, balloonBundleId
         } = ctx?.request?.body ?? {};
 
         // Add to send cache
@@ -255,7 +302,9 @@ export class MessageRouter {
                 selectedMessageGuid,
                 tempGuid,
                 partIndex,
-                ddScan
+                ddScan,
+                payloadData,
+                balloonBundleId
             });
 
             // Remove from cache
@@ -399,8 +448,10 @@ export class MessageRouter {
     }
 
     static async sendMultipartMessage(ctx: RouterContext, _: Next) {
-        let { parts, tempGuid, attributedBody, chatGuid, effectId, subject, selectedMessageGuid, partIndex, ddScan } =
-            ctx?.request?.body ?? {};
+        let {
+            parts, tempGuid, attributedBody, chatGuid, effectId, subject,
+            selectedMessageGuid, partIndex, ddScan, payloadData, balloonBundleId
+        } = ctx?.request?.body ?? {};
 
         // Remove from cache
         if (isNotEmpty(tempGuid)) {
@@ -417,7 +468,9 @@ export class MessageRouter {
                 effectId,
                 selectedMessageGuid,
                 partIndex,
-                ddScan
+                ddScan,
+                payloadData,
+                balloonBundleId
             });
 
             // Remove from cache

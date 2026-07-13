@@ -15,6 +15,14 @@ import { parseWithQuery } from "../utils";
 import { ChatSerializer } from "@server/api/serializers/ChatSerializer";
 
 export class ChatRouter {
+    private static async requireExactMessageAssociation(chatGuid: string, messageGuid: string) {
+        const message = await Server().iMessageRepo.getMessage(messageGuid, true, false);
+        const belongsToChat = message?.chats?.some(chat => chat.guid === chatGuid) ?? false;
+        if (!message || !belongsToChat) {
+            throw new NotFound({ error: "Exact message association was not found" });
+        }
+    }
+
     static async count(ctx: RouterContext, _: Next) {
         const { includeArchived } = ctx?.request.query ?? {};
 
@@ -240,6 +248,17 @@ export class ChatRouter {
 
     static async markRead(ctx: RouterContext, _: Next): Promise<void> {
         const { guid } = ctx.params;
+        const { messageGuid } = ctx.request.body ?? {};
+        if (messageGuid !== undefined && messageGuid !== null) {
+            if (!messageGuid || typeof messageGuid !== "string") {
+                throw new BadRequest({ error: "No message GUID provided!" });
+            }
+
+            await ChatRouter.requireExactMessageAssociation(guid, messageGuid);
+            await ChatInterface.markMessageRead(guid, messageGuid);
+            return new Success(ctx, { message: "Successfully marked message as read!" }).send();
+        }
+
         await ChatInterface.markRead(guid);
         return new Success(ctx, { message: "Successfully marked chat as read!" }).send();
     }
@@ -251,6 +270,7 @@ export class ChatRouter {
             throw new BadRequest({ error: "No message GUID provided!" });
         }
 
+        await ChatRouter.requireExactMessageAssociation(guid, messageGuid);
         await ChatInterface.markMessagePlayed(guid, messageGuid);
         return new Success(ctx, { message: "Successfully marked message as played!" }).send();
     }

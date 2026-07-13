@@ -4,11 +4,14 @@ import { IMESSAGE_ALIASES_REMOVED } from "@server/events";
 import { EventData, PrivateApiEventHandler } from ".";
 import { isEmpty } from "@server/helpers/utils";
 import { Loggable } from "@server/lib/logging/Loggable";
+import { PRIVATE_API_MESSAGES_PROCESS } from "../PrivateApiClientRouting";
 
 export class PrivateApiAddressEventHandler extends Loggable implements PrivateApiEventHandler {
     tag = "PrivateApiAddressEventHandler";
 
     types: string[] = ["aliases-removed"];
+
+    readonly allowedProcesses = [PRIVATE_API_MESSAGES_PROCESS] as const;
 
     cache: Record<string, Record<string, any>> = {};
 

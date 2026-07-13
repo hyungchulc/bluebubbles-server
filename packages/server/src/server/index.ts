@@ -1137,7 +1137,8 @@ class BlueBubblesServer extends EventEmitter {
         data: any,
         priority: "normal" | "high" = "normal",
         sendFcmMessage = true,
-        sendSocket = true
+        sendSocket = true,
+        sendWebhook = true
     ) {
         if (sendSocket) {
             this.httpService?.socketServer.emit(type, data);
@@ -1162,7 +1163,9 @@ class BlueBubblesServer extends EventEmitter {
         }
 
         // Dispatch the webhook (sometimes it's not initialized)
-        this.webhookService?.dispatch({ type, data });
+        if (sendWebhook) {
+            this.webhookService?.dispatch({ type, data });
+        }
     }
 
     private getTheme() {
@@ -1195,8 +1198,7 @@ class BlueBubblesServer extends EventEmitter {
         });
         resp.tempGuid = tempGuid;
 
-        // We are emitting this as a new message, the only difference being the included tempGuid
-        await this.emitMessage(NEW_MESSAGE, resp);
+        await this.emitMessage(NEW_MESSAGE, resp, "normal", false, true, false);
     }
 
     async emitMessageError(message: Message, tempGuid: string = null) {
@@ -1499,7 +1501,9 @@ class BlueBubblesServer extends EventEmitter {
     private async handleNewMessage(item: Message) {
         const newMessage = await insertChatParticipants(item);
         this.logger.info(
-            `New Message from ${newMessage.isFromMe ? 'You' : obfuscatedHandle(newMessage.handle?.id)}, ${newMessage.contentString()}`);
+            `New Message from ${newMessage.isFromMe ? "You" : obfuscatedHandle(newMessage.handle?.id)}, ` +
+                newMessage.contentString()
+        );
 
         // Manually send the message to the socket so we can serialize it with
         // all the extra data

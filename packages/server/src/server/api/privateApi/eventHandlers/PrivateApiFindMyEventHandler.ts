@@ -6,11 +6,14 @@ import { NEW_FINDMY_LOCATION } from "@server/events";
 import { isEmpty, titleCase, waitMs } from "@server/helpers/utils";
 import { Loggable } from "@server/lib/logging/Loggable";
 import { obfuscatedHandle } from "@server/utils/StringUtils";
+import { PRIVATE_API_MESSAGES_PROCESS } from "../PrivateApiClientRouting";
 
 export class PrivateApiFindMyEventHandler extends Loggable implements PrivateApiEventHandler {
     tag = "PrivateApiFindMyEventHandler";
 
     types: string[] = ["new-findmy-location"];
+
+    readonly allowedProcesses = [PRIVATE_API_MESSAGES_PROCESS] as const;
 
     async handle(event: EventData, _: net.Socket) {
         try {
@@ -33,7 +36,9 @@ export class PrivateApiFindMyEventHandler extends Loggable implements PrivateApi
         for (const item of added) {
             const handle = obfuscatedHandle(item?.handle);
             if (item?.coordinates[0] === 0 && item?.coordinates[1] === 0) {
-                this.log.debug(`Received FindMy ${titleCase(item.status)} (0, 0) Location Update for Handle: ${handle}`);
+                this.log.debug(
+                    `Received FindMy ${titleCase(item.status)} (0, 0) Location Update for Handle: ${handle}`
+                );
             } else {
                 this.log.debug(`Received FindMy ${titleCase(item.status)} Location Update for Handle: ${handle}`);
             }

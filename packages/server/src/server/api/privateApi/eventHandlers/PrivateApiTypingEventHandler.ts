@@ -2,9 +2,12 @@ import { Server } from "@server";
 import * as net from "net";
 import { TYPING_INDICATOR } from "@server/events";
 import { PrivateApiEventHandler, EventData } from ".";
+import { PRIVATE_API_MESSAGES_PROCESS } from "../PrivateApiClientRouting";
 
 export class PrivateApiTypingEventHandler implements PrivateApiEventHandler {
     types: string[] = ["started-typing", "typing", "stopped-typing"];
+
+    readonly allowedProcesses = [PRIVATE_API_MESSAGES_PROCESS] as const;
 
     cache: Record<string, Record<string, any>> = {};
 

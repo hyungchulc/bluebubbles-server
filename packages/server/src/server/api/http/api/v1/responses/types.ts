@@ -1,6 +1,6 @@
 import * as fs from "fs";
 
-export type ValidStatuses = 200 | 201 | 400 | 401 | 403 | 404 | 500 | 504;
+export type ValidStatuses = 200 | 201 | 400 | 401 | 403 | 404 | 413 | 415 | 500 | 504;
 
 export type ResponseData = any;
 
@@ -12,6 +12,8 @@ export enum ResponseMessages {
     FORBIDDEN = "Forbidden",
     NO_DATA = "No Data",
     NOT_FOUND = "Not Found",
+    PAYLOAD_TOO_LARGE = "Payload Too Large",
+    UNSUPPORTED_MEDIA_TYPE = "Unsupported Media Type",
     UNKNOWN_IMESSAGE_ERROR = "Unknown iMessage Error",
     GATEWAY_TIMEOUT = "Gateway Timeout"
 }

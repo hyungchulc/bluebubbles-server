@@ -3,6 +3,7 @@ import { Server } from "@server";
 import { ErrorTypes } from "@server/api/http/api/v1/responses/types";
 import { HTTPError } from "../responses/errors";
 import { createServerErrorResponse } from "../responses";
+import { PrivateApiPartialMutationError } from "@server/api/privateApi/PrivateApiPartialMutationError";
 
 export const ErrorMiddleware = async (ctx: Context, next: Next) => {
     try {
@@ -29,6 +30,14 @@ export const ErrorMiddleware = async (ctx: Context, next: Next) => {
             const err = ex as HTTPError;
             ctx.status = err.status;
             ctx.body = err.response;
+        } else if (ex instanceof PrivateApiPartialMutationError) {
+            ctx.status = 500;
+            ctx.body = createServerErrorResponse(
+                ex.message,
+                ErrorTypes.IMESSAGE_ERROR,
+                "The Private API action partially completed",
+                ex.data
+            );
         } else {
             ctx.status = 500;
             ctx.body = createServerErrorResponse(
